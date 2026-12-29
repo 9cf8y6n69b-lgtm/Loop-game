@@ -13,9 +13,10 @@ import render
 
 DIR = os.path.dirname(os.path.abspath(__file__))
 IMG_DIR = os.path.join(DIR, "images")
-CUSTOM_DIR = os.path.join(IMG_DIR, "custom")
+DATA_DIR = os.getenv("DATA_DIR") or DIR  # على Render حط مسار القرص الدائم
+CUSTOM_DIR = os.path.join(DATA_DIR, "custom") if os.getenv("DATA_DIR") else os.path.join(IMG_DIR, "custom")
 BANNER = os.path.join(DIR, "assets", "logo.png")
-DATA = os.path.join(DIR, "data.json")
+DATA = os.path.join(DATA_DIR, "data.json")
 os.makedirs(CUSTOM_DIR, exist_ok=True)
 
 # "guild" = لعبة وحدة لكل السيرفر ، "channel" = لعبة وحدة لكل روم
@@ -30,6 +31,9 @@ bot = commands.Bot(command_prefix="!", intents=intents)
 DEFAULT_SETTINGS = {"timeouts": {}, "lobby": {}, "discussion": 60, "afk_kick": True, "daily": 5, "ping_here": False}
 DEFAULT_USER = {"points": 0, "coins": 0, "daily": 0, "best": None, "rwin": 0, "rout": 0,
                 "props": [], "ups": [], "imgs": [], "equip": None, "name": "", "solo": 0, "group": 0}
+
+
+DEFAULT_PREFIX = "-"
 
 
 class Store:
@@ -110,6 +114,10 @@ def game(name, slug, title, kind, t=30):
     return deco
 
 
+def prefix(gid):
+    return DB.guild(gid).get("prefix", DEFAULT_PREFIX)
+
+
 def resolve(text):
     n = norm(text)
     for k in GAMES:
@@ -124,7 +132,9 @@ def reserved():
 
 # ================================================================ images
 def game_image(slug):
-    for p in (os.path.join(CUSTOM_DIR, slug + ".png"), os.path.join(IMG_DIR, slug + ".png")):
+    # صورة مخصصة من اللوحة، وإلا المتحركة، وإلا الثابتة
+    for p in (os.path.join(CUSTOM_DIR, slug + ".png"), os.path.join(IMG_DIR, slug + ".gif"),
+              os.path.join(IMG_DIR, slug + ".png")):
         if os.path.exists(p):
             return p
     return BANNER
@@ -212,11 +222,15 @@ def reward(g, winners, kind, coins=3):
         if g.event_points:
             u["points"] += g.event_points
             u[kind] += g.event_points
+            won = u.setdefault("games", {})
+            won[g.slug] = won.get(g.slug, 0) + g.event_points
             out.append(f"{w.mention}: +{g.event_points} نقطة 🎁")
         else:
             u["points"] += 1
             u[kind] += 1
             u["coins"] += coins
+            won = u.setdefault("games", {})
+            won[g.slug] = won.get(g.slug, 0) + 1
             out.append(f"{w.mention}: +1 نقطة و +{coins} عملة")
     DB.save()
     return out
@@ -386,7 +400,7 @@ async def launch(channel, member, name, event_points=0):
     k = key(channel)
     if k in ACTIVE:
         cur = ACTIVE[k]
-        return f"فيه لعبة شغالة بالفعل: **{cur.name}** في {cur.channel.mention}\nلإيقافها اكتب `ايقاف`"
+        return f"فيه لعبة شغالة بالفعل: **{cur.name}** في {cur.channel.mention}\nلإيقافها اكتب `{prefix(channel.guild.id)}ايقاف`"
     g = Game(name, member, channel, event_points)
     ACTIVE[k] = g
 

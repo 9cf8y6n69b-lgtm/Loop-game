@@ -130,33 +130,105 @@ LINES = [[(x, y) for x in range(3)] for y in range(3)] + [[(x, y) for y in range
         [[(0, 0), (1, 1), (2, 2)], [(2, 0), (1, 1), (0, 2)]]
 
 
+class BotPlayer:
+    """البوت كلاعب في اكس او"""
+    mention = "البوت"
+
+
+BOT = BotPlayer()
+
+
+def xo_winner(c):
+    for ln in LINES:
+        t = c.get(ln[0])
+        if t is not None and all(c.get(p) == t for p in ln):
+            return t
+    return None
+
+
+def xo_score(c, turn, me):
+    """نتيجة اللعب المثالي من منظور me: +1 فوز / 0 تعادل / -1 خسارة"""
+    w = xo_winner(c)
+    if w is not None:
+        return 1 if w == me else -1
+    if len(c) == 9:
+        return 0
+    scores = []
+    for pos in [(x, y) for x in range(3) for y in range(3) if (x, y) not in c]:
+        c[pos] = turn
+        scores.append(xo_score(c, 1 - turn, me))
+        del c[pos]
+    return max(scores) if turn == me else min(scores)
+
+
+def xo_bot_move(cells, me):
+    free = [(x, y) for x in range(3) for y in range(3) if (x, y) not in cells]
+    if random.random() < 0.25:  # يغلط أحياناً عشان تقدر تفوز عليه
+        return random.choice(free)
+    scored = [(xo_score({**cells, pos: me}, 1 - me, me), pos) for pos in free]
+    best = max(s for s, _ in scored)
+    return random.choice([pos for s, pos in scored if s == best])
+
+
+class XOMode(discord.ui.View):
+    def __init__(self, owner):
+        super().__init__(timeout=None)
+        self.owner, self.mode, self.ev = owner, None, asyncio.Event()
+        for mode, label, style in (("person", "ضد شخص", discord.ButtonStyle.secondary),
+                                   ("bot", "ضد البوت", discord.ButtonStyle.primary)):
+            b = discord.ui.Button(label=label, style=style)
+            b.callback = self.pick(mode)
+            self.add_item(b)
+
+    def pick(self, mode):
+        async def cb(i):
+            if i.user != self.owner:
+                return await i.response.send_message("بس اللي شغّل اللعبة يختار", ephemeral=True)
+            self.mode = mode
+            await i.response.defer()
+            self.ev.set()
+
+        return cb
+
+
 class TTT(discord.ui.View):
     def __init__(self, players):
         super().__init__(timeout=None)
         self.p, self.turn, self.cells, self.result = players, 0, {}, None
         self.moved = asyncio.Event()
+        self.btn = {}
         for y in range(3):
             for x in range(3):
                 b = discord.ui.Button(label="\u200b", row=y, style=discord.ButtonStyle.secondary)
-                b.callback = self.click(b, (x, y))
+                b.callback = self.click((x, y))
+                self.btn[(x, y)] = b
                 self.add_item(b)
+        self.bot_turn()
 
-    def click(self, b, pos):
+    def place(self, pos):
+        t, b = self.turn, self.btn[pos]
+        self.cells[pos] = t
+        b.label, b.disabled = "XO"[t], True
+        b.style = discord.ButtonStyle.primary if t == 0 else discord.ButtonStyle.success
+        if xo_winner(self.cells) is not None:
+            self.result = t
+        elif len(self.cells) == 9:
+            self.result = -1
+        else:
+            self.turn = 1 - t
+
+    def bot_turn(self):
+        if self.result is None and self.p[self.turn] is BOT:
+            self.place(xo_bot_move(self.cells, self.turn))
+
+    def click(self, pos):
         async def cb(i):
             if self.result is not None or i.user != self.p[self.turn]:
                 return await i.response.send_message("مو دورك", ephemeral=True)
             if pos in self.cells:
                 return await i.response.defer()
-            t = self.turn
-            self.cells[pos] = t
-            b.label, b.disabled = "XO"[t], True
-            b.style = discord.ButtonStyle.primary if t == 0 else discord.ButtonStyle.success
-            if any(all(self.cells.get(c) == t for c in ln) for ln in LINES):
-                self.result = t
-            elif len(self.cells) == 9:
-                self.result = -1
-            else:
-                self.turn = 1 - t
+            self.place(pos)
+            self.bot_turn()
             await i.response.edit_message(content=self.status(), view=self)
             self.moved.set()
 
@@ -172,9 +244,23 @@ class TTT(discord.ui.View):
 
 @game("اكس", "xo", "اكس او", "group", 30)
 async def g_xo(g):
-    pl = await lobby(g, 2, 2, 30)
-    if not pl:
-        return
+    mode = XOMode(g.starter)
+    m = await g.channel.send(content=f"{g.starter.mention} اختر: ضد شخص أو ضد البوت", view=mode, file=gfile(g))
+    g.views.append((mode, m))
+    if not await wait(mode.ev, 30):
+        g.no_replay = True
+        return await close(m, mode)
+    await close(m, mode)
+    if mode.mode == "bot":
+        pl = [g.starter, BOT]
+    else:
+        try:
+            await m.delete()
+        except discord.HTTPException:
+            pass
+        pl = await lobby(g, 2, 2, 30, prejoin=True)
+        if not pl:
+            return
     random.shuffle(pl)
     v = TTT(pl)
     m = await say(g, v.status(), view=v)
@@ -184,7 +270,7 @@ async def g_xo(g):
             await say(g, f"{v.p[v.turn].mention} ما لعب بالوقت وخسر.")
             v.result = 1 - v.turn
     await close(m, v)
-    if v.result >= 0:
+    if v.result >= 0 and v.p[v.result] is not BOT:
         await finish(g, [v.p[v.result]])
 
 
@@ -786,7 +872,7 @@ async def g_roulette(g):
             return await i.response.send_message("خصائصك ممنوعة بهالجولة", ephemeral=True)
         avail = [k for k in prof[uid]["props"] if k in PROPS and k not in used[uid]]
         if not avail:
-            return await i.response.send_message("ما عندك خصائص متاحة (اشتر من `متجر`)", ephemeral=True)
+            return await i.response.send_message(f"ما عندك خصائص متاحة (اشتر من `{prefix(i.guild.id)}متجر`)", ephemeral=True)
         sv = discord.ui.View(timeout=90)
         sel = discord.ui.Select(placeholder="اختر خاصية", options=[
             discord.SelectOption(label=PROPS[k][0], value=k, emoji=PROPS[k][2], description=PROPS[k][3][:90]) for k in avail])

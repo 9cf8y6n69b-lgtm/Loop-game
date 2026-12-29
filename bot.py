@@ -8,6 +8,7 @@ from common import *
 import games  # noqa: F401  (يسجّل الألعاب)
 from economy import (cmd_points, cmd_top, cmd_coins, cmd_daily, cmd_transfer, cmd_give, cmd_shop, cmd_bag, cmd_event)
 import icons
+from backup import send_backup
 from dashboard import start_web, password, base_url, invite_url
 
 TOKEN = os.getenv("DISCORD_TOKEN")
@@ -40,11 +41,12 @@ async def apply_status():
 
 
 # ================================================================ help
-def games_text():
-    other = ["متجر", "عملات", "يومي", "توب", "نقاطي", "تحويل", "اعطاء", "ايفنت", "ايقاف"]
-    return ("## الألعاب الفردية\n" + "\n".join(f"-{n}" for n in SOLO)
-            + "\n## الألعاب الجماعية\n" + "\n".join(f"-{n}" for n in GROUP)
-            + "\n## أوامر أخرى\n" + "\n".join(f"-{n}" for n in other))
+def games_text(pre):
+    other = ["تصويت", "توب", "توب [اسم اللعبة]", "نقاطي", "تحويل", "ايقاف"]
+    lines = lambda names: "\n".join(f"{pre}{n}" for n in names)
+    return ("## الألعاب الفردية\n" + lines(SOLO)
+            + "\n## الألعاب الجماعية\n" + lines(n for n in GROUP if n != "تصويت")
+            + "\n## أوامر أخرى\n" + lines(other))
 
 
 # ================================================================ text commands
@@ -77,10 +79,14 @@ async def t_prefix(ctx, msg, args):
         return await ctx.send(content="تحتاج صلاحية Manage Server")
     cfg = DB.guild(msg.guild.id)
     if not args:
-        return await ctx.send(content=f"البيرفكس الحالي: `{cfg.get('prefix') or 'بدون'}`\nلتغييره: `بيرفكس !` — للحذف: `بيرفكس حذف`")
-    cfg["prefix"] = "" if norm(args[0]) in ("حذف", "بدون", "-", "لا") else args[0][:5]
+        return await ctx.send(content=f"البيرفكس الحالي: `{prefix(msg.guild.id) or 'بدون'}`\nلتغييره: `بيرفكس !` — للحذف: `بيرفكس حذف`")
+    cfg["prefix"] = "" if norm(args[0]) in ("حذف", "بدون", "لا") else args[0][:5]
     DB.save()
     await ctx.send(content=f"[[check]] البيرفكس الآن: `{cfg['prefix'] or 'بدون'}`")
+
+
+async def t_top(ctx, msg, args):
+    await cmd_top(ctx, " ".join(args) or None)
 
 
 async def t_dash(ctx, msg, args):
@@ -93,16 +99,20 @@ async def t_dash(ctx, msg, args):
         await ctx.send(content="ما قدرت أرسل لك خاص، افتح الخاص أو استخدم `/dashboard`")
 
 
+async def t_backup(ctx, msg, args):
+    await ctx.send(content=await send_backup(msg.author))
+
+
 async def t_games(ctx, msg, args):
-    await ctx.send(content=games_text())
+    await ctx.send(content=games_text(prefix(msg.guild.id)))
 
 
 TEXT = {
-    "نقاطي": t_points, "توب": lambda c, m, a: cmd_top(c), "عملات": lambda c, m, a: cmd_coins(c),
+    "نقاطي": t_points, "توب": t_top, "عملات": lambda c, m, a: cmd_coins(c),
     "يومي": lambda c, m, a: cmd_daily(c), "تحويل": t_transfer, "اعطاء": t_give,
     "متجر": lambda c, m, a: cmd_shop(c), "حقيبتي": lambda c, m, a: cmd_bag(c),
     "ايفنت": lambda c, m, a: cmd_event(c), "ايقاف": t_stop, "العاب": t_games,
-    "بيرفكس": t_prefix, "بادئة": t_prefix, "لوحة": t_dash,
+    "بيرفكس": t_prefix, "بادئة": t_prefix, "لوحة": t_dash, "نسخ": t_backup,
 }
 RESERVED.update(norm(k) for k in TEXT)
 
@@ -118,7 +128,7 @@ async def on_message(msg: discord.Message):
             if txt.startswith(m):
                 txt, mentioned = txt[len(m):].strip(), True
                 break
-    pre = DB.guild(msg.guild.id).get("prefix", "")
+    pre = prefix(msg.guild.id)
     if pre and not mentioned:
         if not txt.startswith(pre):
             return
@@ -184,7 +194,7 @@ async def stop_cmd(inter: discord.Interaction):
 
 @bot.tree.command(name="help", description="قائمة الألعاب والأوامر")
 async def help_cmd(inter: discord.Interaction):
-    await inter.response.send_message(content=games_text())
+    await inter.response.send_message(content=games_text(prefix(inter.guild_id)))
 
 
 @bot.tree.command(name="event", description="إنشاء ايفنت ألعاب")
@@ -199,8 +209,10 @@ async def points_cmd(inter: discord.Interaction, member: discord.Member = None):
 
 
 @bot.tree.command(name="top", description="توب النقاط")
-async def top_cmd(inter: discord.Interaction):
-    await cmd_top(Ctx(inter))
+@app_commands.describe(game="توب لعبة محددة (اتركها فاضية للتوب العام)")
+@app_commands.choices(game=[app_commands.Choice(name=n, value=n) for n in SOLO + GROUP])
+async def top_cmd(inter: discord.Interaction, game: app_commands.Choice[str] = None):
+    await cmd_top(Ctx(inter), game.value if game else None)
 
 
 @bot.tree.command(name="coins", description="رصيدك من العملات")
@@ -287,6 +299,12 @@ async def clearroom(inter: discord.Interaction):
     await inter.response.send_message("[[check]] الألعاب تشتغل في كل الرومات")
 
 
+@bot.tree.command(name="backup", description="إرسال نسخة احتياطية بالخاص")
+async def backup_cmd(inter: discord.Interaction):
+    await inter.response.defer(ephemeral=True)
+    await inter.followup.send(await send_backup(inter.user), ephemeral=True)
+
+
 @bot.tree.command(name="addpoints", description="إضافة نقاط للاعب (سالب للخصم)")
 async def addpoints(inter: discord.Interaction, member: discord.Member, amount: int):
     if not is_admin(inter):
@@ -314,11 +332,11 @@ async def resetpoints(inter: discord.Interaction, member: discord.Member = None)
         return await need_admin(inter)
     users = DB.guild(inter.guild_id).get("users", {})
     if member:
-        DB.user(inter.guild_id, member.id).update(points=0, solo=0, group=0)
+        DB.user(inter.guild_id, member.id).update(points=0, solo=0, group=0, games={})
         msg = f"[[check]] تم تصفير نقاط {member.mention}"
     else:
         for u in users.values():
-            u.update(points=0, solo=0, group=0)
+            u.update(points=0, solo=0, group=0, games={})
         msg = "[[check]] تم تصفير نقاط كل السيرفر"
     DB.save()
     await inter.response.send_message(msg, allowed_mentions=NOMENTION)

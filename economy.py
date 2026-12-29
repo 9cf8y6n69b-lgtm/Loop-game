@@ -17,9 +17,11 @@ def daily_text(u):
 
 
 # ================================================================ points / top
-def ranking(gid):
+def ranking(gid, slug=None):
+    """[(uid, النقاط)] مرتبة — عامة، أو للعبة محددة"""
     users = DB.guild(gid).get("users", {})
-    return sorted(((int(k), u) for k, u in users.items() if u.get("points", 0) > 0), key=lambda x: -x[1]["points"])
+    rows = ((int(k), u.get("games", {}).get(slug, 0) if slug else u.get("points", 0)) for k, u in users.items())
+    return sorted((r for r in rows if r[1] > 0), key=lambda x: -x[1])
 
 
 async def cmd_points(ctx, member=None):
@@ -32,12 +34,24 @@ async def cmd_points(ctx, member=None):
     await ctx.send(content=member.mention, file=discord.File(data, "points.png"), allowed_mentions=NOMENTION)
 
 
-async def cmd_top(ctx):
-    top = ranking(ctx.guild.id)[:5]
+def find_game(text):
+    """اسم اللعبة أو عنوانها (مثل: اكس او)"""
+    name = resolve(text)
+    if name:
+        return name
+    return next((k for k, v in GAMES.items() if norm(v["title"]) == norm(text)), None)
+
+
+async def cmd_top(ctx, game=None):
+    name = find_game(game) if game else None
+    if game and not name:
+        return await ctx.send(content="ما فيه لعبة بهذا الاسم: " + "، ".join(GAMES))
+    top = ranking(ctx.guild.id, GAMES[name]["slug"] if name else None)[:5]
+    head = f"**توب {GAMES[name]['title']}**" if name else "**التوب العام**"
     if not top:
-        return await ctx.send(content="ما فيه نقاط للحين")
-    rows = "\n".join(f"**{k}.** <@{uid}> — {u['points']}" for k, (uid, u) in enumerate(top, 1))
-    await ctx.send(content=rows, allowed_mentions=NOMENTION)
+        return await ctx.send(content=f"{head}\nما فيه نقاط للحين")
+    rows = "\n".join(f"**{k}.** <@{uid}> — {pts}" for k, (uid, pts) in enumerate(top, 1))
+    await ctx.send(content=f"{head}\n{rows}", allowed_mentions=NOMENTION)
 
 
 # ================================================================ coins / daily / transfer
@@ -100,7 +114,7 @@ class ShopView(discord.ui.View):
 
     async def interaction_check(self, i: discord.Interaction):
         if i.user.id != self.owner.id:
-            await i.response.send_message("هذا مو متجرك — اكتب `متجر` لفتح متجرك [[cart]]", ephemeral=True)
+            await i.response.send_message(f"هذا مو متجرك — اكتب `{prefix(i.guild.id)}متجر` لفتح متجرك [[cart]]", ephemeral=True)
             return False
         return True
 

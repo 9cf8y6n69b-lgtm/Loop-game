@@ -9,7 +9,7 @@ from urllib.parse import quote
 from aiohttp import web
 from PIL import Image, ImageOps
 
-from common import DB, GAMES, CUSTOM_DIR, game_image, bot, norm
+from common import DB, DEFAULT_PREFIX, GAMES, CUSTOM_DIR, game_image, bot, norm
 
 DEFAULT_LOBBY = {"bomb": 30, "roulette": 60, "mafia": 60, "hide": 30, "xo": 30, "dice": 30, "tahadi": 30}
 INVITE_PERMS = 248896
@@ -158,7 +158,7 @@ async def server_page(request):
         f'<td>{d.get("points", 0)}</td><td>{d.get("coins", 0)}</td></tr>' for uid, d in top)
     body = f"""<h2> {esc(guild.name)}</h2>
 <div class="card"><form method="post" action="/dashboard/server/{gid}/save">
-<label>بادئة الأوامر (فاضي = بدون بادئة) <input name="prefix" value="{esc(cfg.get('prefix', ''))}" maxlength="5" placeholder="مثال: !"></label>
+<label>بادئة الأوامر (فاضي = بدون بادئة) <input name="prefix" value="{esc(cfg.get('prefix', DEFAULT_PREFIX))}" maxlength="5" placeholder="مثال: !"></label>
 <label>الرتبة اللي تقدر تشغّل الألعاب <select name="role">{opts}</select></label>
 <button>حفظ</button></form></div>
 <h2>النقاط والعملات</h2>
@@ -208,6 +208,7 @@ async def server_reset(request):
     gid = int(request.match_info["gid"])
     for u in DB.guild(gid).get("users", {}).values():
         u["points"] = 0
+        u["games"] = {}
     DB.save()
     go(f"/dashboard/server/{gid}", "تم تصفير النقاط")
 
