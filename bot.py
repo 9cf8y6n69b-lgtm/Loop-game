@@ -1,4 +1,5 @@
 import os
+import sys
 import asyncio
 
 import discord
@@ -361,7 +362,27 @@ async def setstatus(inter: discord.Interaction, text: str, state: app_commands.C
     await inter.response.send_message("[[check]] تم تغيير حالة البوت", ephemeral=True)
 
 
-if __name__ == "__main__":
+BLOCK_WAIT = 30 * 60  # ثواني الانتظار لو ديسكورد حاظر السيرفر
+
+
+async def wait_blocked():
+    """يبقي صفحة الويب شغالة (عشان Render ما يعيد التشغيل) وينتظر انتهاء الحظر"""
+    await start_web()
+    await asyncio.sleep(BLOCK_WAIT)
+
+
+def main():
     if not TOKEN:
         raise SystemExit("حط التوكن: export DISCORD_TOKEN=xxxx")
-    bot.run(TOKEN)
+    try:
+        bot.run(TOKEN)
+    except discord.HTTPException as e:
+        if e.status != 429:
+            raise
+        print(f"ديسكورد حاظر السيرفر مؤقتاً (429). بحاول مرة ثانية بعد {BLOCK_WAIT // 60} دقيقة، لا تعيد التشغيل.", flush=True)
+        asyncio.run(wait_blocked())
+        os.execv(sys.executable, [sys.executable] + sys.argv)
+
+
+if __name__ == "__main__":
+    main()
