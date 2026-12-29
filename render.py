@@ -257,17 +257,18 @@ def _wheel_face(names, size):
     return img
 
 
-def wheel_gif(names, index, avatar, size=480, frames=28):
+def wheel_gif(names, index, avatar, size=400, frames=52):
     """تدور وتوقف وسهم اليمين على names[index]، وصورة صاحب الدور بالنص. ترجع (gif, مدة الثواني)"""
     face = _wheel_face(names, size)
     step = 360 / len(names)
     final = (index + .5) * step + random.uniform(-.3, .3) * step  # زاوية القطاع المطلوب
     start = final - 360 * 3
+    face = face.resize((size, size), Image.LANCZOS)  # مرة وحدة عشان التوليد أسرع
     out, durations = [], []
     for k in range(frames):
         t = k / (frames - 1)
-        ang = start + (final - start) * (1 - (1 - t) ** 3)
-        fr = face.rotate(ang, resample=Image.BICUBIC).resize((size, size), Image.LANCZOS)
+        ang = start + (final - start) * (1 - (1 - t) ** 2.5)
+        fr = face.rotate(ang, resample=Image.BICUBIC)
         d = ImageDraw.Draw(fr)
         c = size // 2
         circle(fr, avatar, c, c, int(size * .28), ring=False)
@@ -279,11 +280,11 @@ def wheel_gif(names, index, avatar, size=480, frames=28):
         p = fr.convert("RGB").convert("P", palette=Image.ADAPTIVE, colors=255)
         p.paste(255, mask=alpha.point(lambda a: 255 if a < 128 else 0))
         out.append(p)
-        durations.append(70 if k < frames - 1 else 60000)
+        durations.append(60 if k < frames - 1 else 60000)
     b = io.BytesIO()
     out[0].save(b, "GIF", save_all=True, append_images=out[1:], duration=durations, transparency=255, disposal=2)
     b.seek(0)
-    return b, (frames - 1) * .07
+    return b, (frames - 1) * .06
 
 
 # ---------------------------------------------------------------- سؤال تحدي
